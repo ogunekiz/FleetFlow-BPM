@@ -1,0 +1,27 @@
+# Environment & Secrets
+.env
+infra/.env
+secrets.json
+*.user
+*.suo
+
+# .NET
+bin/
+obj/
+.vs/
+*.nupkg
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / React / React Native
+node_modules/
+dist/
+build/
+.expo/
+.expo-shared/
+npm-debug.log*

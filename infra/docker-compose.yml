@@ -1,0 +1,156 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fleetflow-postgres
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5442:5432"
+    volumes:
+      - fleetflow_pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: fleetflow-redis
+    restart: "no"
+    env_file:
+      - .env
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6389:6379"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    build:
+      context: ../src/ai-service
+      dockerfile: Dockerfile
+    container_name: fleetflow-ai-service
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+    ports:
+      - "8010:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 384M
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: ../src/web
+      dockerfile: Dockerfile
+    container_name: fleetflow-web
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:5010}
+    ports:
+      - "3010:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
+  api:
+    build:
+      context: ../src/backend/FleetFlow/FleetFlow.Api
+      dockerfile: Dockerfile
+    container_name: fleetflow-api
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:5010
+      ConnectionStrings__DefaultConnection: Host=host.docker.internal;Port=5442;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      AiService__BaseUrl: ${AI_SERVICE_BASE_URL:-http://host.docker.internal:8010}
+      Redis__ConnectionString: ${REDIS_HOST:-host.docker.internal}:6389,password=${REDIS_PASSWORD}
+      Jwt__Key: ${Jwt__Key}
+      Jwt__Issuer: ${Jwt__Issuer}
+      Jwt__ExpiryMinutes: ${Jwt__ExpiryMinutes}
+      Jwt__Audience: ${Jwt__Audience}
+      Erp__BaseUrl: http://host.docker.internal:8069
+      Erp__Database: fleetflow_db
+      Erp__Username: admin
+      Erp__Password: admin
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "5010:5010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+
+  odoo:
+    image: odoo:17.0
+    container_name: fleetflow-odoo
+    restart: "no"
+    command: ["odoo", "-d", "fleetflow_db", "-i", "base"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOST: host.docker.internal
+      PORT: "5442"
+      USER: ${POSTGRES_USER}
+      PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "8069:8069"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 1024M
+
+volumes:
+  fleetflow_pgdata:
